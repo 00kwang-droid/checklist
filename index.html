@@ -186,16 +186,12 @@
   .yn-group button.sel-n.on{background:var(--bad); color:#fff;}
   .yn-group button:not(:last-child){border-right:1px solid var(--line);}
 
-  .note-box{
-    margin-top:14px; border:1px solid var(--line); border-radius:10px; padding:12px;
-    background:#FAFBFD;
+  table.chk tr.remarks td{background:#fff;}
+  #specialNote{
+    width:100%; box-sizing:border-box; border:1px solid var(--line); border-radius:7px; background:#FAFBFD;
+    padding:8px 10px; resize:vertical; min-height:56px; font-family:inherit; font-size:13px; color:var(--text); line-height:1.5;
   }
-  .note-box .label{font-size:11px; font-weight:700; color:var(--text-dim); margin-bottom:6px; text-transform:uppercase; letter-spacing:.4px;}
-  .note-box textarea{
-    width:100%; border:none; background:transparent; resize:vertical; min-height:44px;
-    font-size:13px; color:var(--text); line-height:1.5;
-  }
-  .note-box textarea:focus{outline:none;}
+  #specialNote:focus{outline:2px solid var(--accent); outline-offset:1px;}
 
   .confirm-line{font-size:12px; color:var(--text-dim); margin:16px 2px 8px; font-style:italic;}
 
@@ -376,11 +372,6 @@
           <tbody id="checklistBody"></tbody>
         </table>
 
-        <div class="note-box">
-          <div class="label">7. Etc — 금일 특이사항</div>
-          <textarea id="specialNote" rows="2"></textarea>
-        </div>
-
         <div class="confirm-line">Confirm the above mentioned details are all correct.</div>
 
         <div class="sign-grid">
@@ -509,7 +500,11 @@ const CHECKLIST = [
 
   { type:'section', title:'6. NAV movement check' },
   { type:'item', id:'i61', label:'6.1 Stalled Price Check', desc:'무변동(기본3일체크, 월요일에는 5일체크)' },
-  { type:'item', id:'i62', label:'6.2 Price release in time(KSD)', desc:'얘탁펀드 (운용사별처리현황(Daily)(88130)' },
+  { type:'item', id:'i62', label:'6.2 Price release in time(KSD)', desc:'얘탁펀드 (운용사별처리현황(Daily)(88130' },
+
+  { type:'section', title:'7. ETC' },
+  { type:'item', id:'i71', label:'7.1 Fund transfer-in check', desc:'수관펀드 fum report flow 확인' },
+  { type:'note', id:'i72', label:'7.2 Daily Remarks', desc:'금일특이사항' },
 ];
 const DEFAULT_NOTE = '금일 특이사항 없습니다.';
 
@@ -794,15 +789,26 @@ setInterval(()=>{
 function renderAll(){
   document.getElementById('dateLabel').textContent = 'Date : ' + data.date;
   renderTable();
-  document.getElementById('specialNote').value = data.specialNote ?? DEFAULT_NOTE;
   document.getElementById('checkerName').value = data.checkerName || '';
   document.getElementById('reviewerName').value = data.reviewerName || '';
   drawSigFromData('checker');
   drawSigFromData('reviewer');
+  applyLockState();
+}
+
+// Days saved before an item existed: fill it in for the open day only,
+// so a locked past report never shows a check nobody made.
+function itemState(id){
+  if(data.items[id]) return data.items[id];
+  if(viewKey !== ACTIVE_KEY) return {count:'', result:'', lastEditor:''};
+  return (data.items[id] = {count:'', result:'Y', lastEditor:''});
 }
 
 function renderTable(){
   const body = document.getElementById('checklistBody');
+  // keep cursor in the remarks box when a team sync redraws the table
+  const prev = document.getElementById('specialNote');
+  const caret = prev && document.activeElement === prev ? [prev.selectionStart, prev.selectionEnd] : null;
   body.innerHTML = '';
   CHECKLIST.forEach(row=>{
     if(row.type==='section'){
@@ -812,7 +818,23 @@ function renderTable(){
       body.appendChild(tr);
       return;
     }
-    const st = data.items[row.id] || {count:'', result:'Y', lastEditor:''};
+    if(row.type==='note'){
+      const head = document.createElement('tr');
+      head.className = 'item';
+      head.innerHTML = `
+        <td><div class="item-label"><span>${escapeHtml(row.label)}</span></div></td>
+        <td class="col-desc"><button class="info-btn" data-desc="${escapeAttr(row.desc)}" title="설명 보기">i</button></td>
+        <td colspan="3"></td>`;
+      const box = document.createElement('tr');
+      box.className = 'remarks';
+      box.innerHTML = `<td colspan="5"><textarea id="specialNote" rows="2" aria-label="${escapeAttr(row.label)}"></textarea></td>`;
+      body.append(head, box);
+      const ta = box.querySelector('textarea');
+      ta.value = data.specialNote ?? DEFAULT_NOTE;
+      ta.addEventListener('input', e=>{ data.specialNote = e.target.value; scheduleSave(); });
+      return;
+    }
+    const st = itemState(row.id);
     const tr = document.createElement('tr');
     tr.className = 'item';
     tr.innerHTML = `
@@ -837,6 +859,11 @@ function renderTable(){
     `;
     body.appendChild(tr);
   });
+
+  if(caret){
+    const ta = document.getElementById('specialNote');
+    ta.focus(); ta.setSelectionRange(...caret);
+  }
 
   body.querySelectorAll('.count-input').forEach(inp=>{
     inp.addEventListener('input', e=>{
@@ -972,7 +999,6 @@ document.querySelectorAll('.sig-clear').forEach(btn=>{
 ========================================================= */
 document.getElementById('checkerName').addEventListener('input', e=>{ data.checkerName = e.target.value; scheduleSave(); });
 document.getElementById('reviewerName').addEventListener('input', e=>{ data.reviewerName = e.target.value; scheduleSave(); });
-document.getElementById('specialNote').addEventListener('input', e=>{ data.specialNote = e.target.value; scheduleSave(); });
 
 /* =========================================================
    8. RESET ACTIONS
@@ -1191,7 +1217,14 @@ function buildPrintTemplate(){
       </tr>`;
       return;
     }
-    const st = data.items[row.id] || {count:'', result:'Y'};
+    if(row.type === 'note'){
+      rows += `<tr>
+        <td style="padding:5px 8px;border:1px solid #D8DAE2;font-size:11px;">${escapeHtml(row.label)}</td>
+        <td colspan="2" style="padding:5px 8px;border:1px solid #D8DAE2;font-size:11px;white-space:pre-wrap;">${escapeHtml(data.specialNote || DEFAULT_NOTE)}</td>
+      </tr>`;
+      return;
+    }
+    const st = itemState(row.id);
     const countDisplay = (st.count === '' || st.count === null || st.count === undefined) ? '0' : st.count;
     rows += `<tr>
       <td style="padding:5px 8px;border:1px solid #D8DAE2;font-size:11px;">${escapeHtml(row.label)}</td>
@@ -1218,12 +1251,6 @@ function buildPrintTemplate(){
         </tr>
       </thead>
       <tbody>${rows}</tbody>
-    </table>
-
-    <table style="width:100%;border-collapse:collapse;margin-top:8px;">
-      <tr><td style="border:1px solid #D8DAE2;padding:7px 9px;font-size:10.5px;">
-        <strong>7. Etc — 금일 특이사항 :</strong> ${escapeHtml(data.specialNote || DEFAULT_NOTE)}
-      </td></tr>
     </table>
 
     <div style="font-size:10px;color:#666;font-style:italic;margin:10px 2px 8px;">
